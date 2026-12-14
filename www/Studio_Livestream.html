@@ -1,0 +1,992 @@
+<!DOCTYPE html>
+<html lang="vi" class="dark h-full">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+    <meta name="theme-color" content="#0b1220">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <meta name="description" content="Live Studio — studio xem trước camera, âm thanh và đồ họa livestream trên điện thoại.">
+    <link rel="manifest" href="./manifest.json">
+    <link rel="apple-touch-icon" href="./icons/icon-192.png">
+    <title>Live Studio — Mobile Broadcast Studio</title>
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script>
+        tailwind.config = {
+            darkMode: 'class',
+            theme: {
+                extend: {
+                    colors: {
+                        studio: {
+                            base: '#0f172a',
+                            panel: '#1e293b',
+                            border: '#334155',
+                            accent: '#3b82f6',
+                            live: '#ef4444'
+                        }
+                    }
+                }
+            }
+        }
+    </script>
+    <!-- Google Fonts -->
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=Oswald:wght@600;700&display=swap" rel="stylesheet">
+    <!-- Lucide Icons -->
+    <script src="https://unpkg.com/lucide@latest"></script>
+    <style>
+        body { font-family: 'Inter', sans-serif; padding-bottom: env(safe-area-inset-bottom); }
+        button, input, select { touch-action: manipulation; }
+        button { -webkit-tap-highlight-color: transparent; }
+        video, canvas { max-width: 100%; }
+        @media (max-width: 767px) {
+          body { min-height:100dvh; overflow:auto !important; padding-bottom:calc(190px + env(safe-area-inset-bottom)); }
+          .studio-workspace { display:flex; flex-direction:column; overflow:visible; min-height:0; }
+          .studio-workspace > main { display:none !important; }
+          .studio-sidebar { order:1; width:100% !important; max-height:none !important; overflow:visible !important; border-right:0 !important; }
+          .studio-sidebar > div.p-4 { max-height:calc(100dvh - 150px); overflow-y:auto !important; }
+          .studio-workspace > aside:not(.studio-sidebar) { order:2; width:100% !important; position:fixed; left:0; right:0; bottom:0; z-index:60; max-height:38dvh; padding-bottom:env(safe-area-inset-bottom); border:1px solid #334155; border-bottom:0; border-radius:16px 16px 0 0; box-shadow:0 -12px 35px rgba(0,0,0,.45); }
+          .studio-workspace > aside:not(.studio-sidebar) > div:first-child { display:flex; overflow-x:auto; flex:0 0 auto; gap:6px; padding:8px 10px; scrollbar-width:none; }
+          .studio-workspace > aside:not(.studio-sidebar) > div:first-child::-webkit-scrollbar { display:none; }
+          .studio-workspace > aside:not(.studio-sidebar) > div:first-child button { flex:0 0 auto; min-width:76px; padding:9px 13px; border:1px solid #334155; border-radius:999px; white-space:nowrap; }
+          .studio-workspace > aside:not(.studio-sidebar) > div:last-child { flex:1 1 auto; min-height:0; max-height:calc(38dvh - 52px); overflow-y:auto; padding:10px 12px 14px; }
+          #cameraPreviewFrame { width:100%; max-width:100%; max-height:none; aspect-ratio:16/9; }
+          #studioCanvas { display:block; position:absolute; inset:0; z-index:5; width:100%; height:100%; pointer-events:none; }
+          #liveAlert { position:relative; inset:auto; z-index:30; display:flex; width:100%; max-width:720px; max-height:18dvh; min-height:36px; overflow:auto; overflow-wrap:anywhere; animation:none; margin:0; }
+          header { position:sticky; top:0; padding-top:max(.5rem, env(safe-area-inset-top)); }
+          #goLiveBtn { padding:.65rem .8rem; font-size:11px; white-space:nowrap; }
+        }
+        @media (max-width: 380px) { header h1 { font-size:12px; } }
+        .font-oswald { font-family: 'Oswald', sans-serif; }
+        /* Custom scrollbars */
+        ::-webkit-scrollbar { width: 6px; height: 6px; }
+        ::-webkit-scrollbar-track { background: #0f172a; }
+        ::-webkit-scrollbar-thumb { background: #334155; border-radius: 4px; }
+        ::-webkit-scrollbar-thumb:hover { background: #475569; }
+        
+        .tab-btn.active {
+            border-bottom: 2px solid #3b82f6;
+            color: #60a5fa;
+            background-color: rgba(59, 130, 246, 0.1);
+        }
+    </style>
+</head>
+<body class="bg-studio-base text-slate-200 h-full flex flex-col overflow-hidden select-none">
+
+    <!-- TOP NAVBAR -->
+    <header class="h-14 bg-studio-panel border-b border-studio-border px-4 flex items-center justify-between z-20 shrink-0">
+        <div class="flex items-center space-x-3">
+            <div class="w-8 h-8 rounded-lg bg-gradient-to-tr from-red-600 to-orange-500 flex items-center justify-center font-bold text-white text-lg shadow-lg">
+                <i data-lucide="video"></i>
+            </div>
+            <div>
+                <h1 class="font-bold text-white text-base tracking-wide flex items-center gap-2">
+                    Live Studio <span class="bg-blue-600/20 text-blue-300 text-xs px-2 py-0.5 rounded border border-blue-500/30 font-semibold">MOBILE</span>
+                </h1>
+            </div>
+        </div>
+
+        <!-- Stream Status Stats Header -->
+        <div class="hidden md:flex items-center space-x-6 text-xs text-slate-400 bg-slate-900/60 px-4 py-1.5 rounded-full border border-studio-border">
+            <div class="flex items-center gap-2">
+                <span id="liveIndicator" class="w-2.5 h-2.5 rounded-full bg-slate-500"></span>
+                <span id="liveStatusText" class="font-medium uppercase tracking-wider text-slate-300">PREVIEW ONLY</span>
+            </div>
+            <div class="h-3 w-px bg-slate-700"></div>
+            <div>Thời gian: <span id="timerText" class="font-mono text-white">00:00:00</span></div>
+            <div class="h-3 w-px bg-slate-700"></div>
+            <div>FPS: <span id="fpsText" class="font-mono text-emerald-400">60</span></div>
+            <div class="h-3 w-px bg-slate-700"></div>
+            <div>Bitrate: <span id="bitrateText" class="font-mono text-emerald-400">4500 Kbps</span></div>
+        </div>
+
+        <!-- Top Right Actions -->
+        <div class="flex items-center space-x-3">
+            <button id="goLiveBtn" onclick="toggleStream()" class="bg-red-600 hover:bg-red-700 active:scale-95 transition-all text-white font-semibold px-5 py-2 rounded-lg flex items-center gap-2 shadow-lg shadow-red-600/20">
+                <i data-lucide="radio" class="w-4 h-4"></i>
+                <span>BẮT ĐẦU PHÁT</span>
+            </button>
+            <button id="recordBtn" type="button" onclick="toggleLocalRecording()" class="bg-slate-700 hover:bg-slate-600 active:scale-95 transition-all text-white font-semibold px-3 py-2 rounded-lg text-xs">● REC</button>
+        </div>
+    </header>
+
+    <!-- MAIN STUDIO WORKSPACE -->
+    <div class="flex-1 flex overflow-hidden studio-workspace">
+        
+        <!-- LEFT SIDEBAR: INPUT CONTROLS & SOURCES -->
+        <aside class="w-72 bg-studio-panel border-r border-studio-border flex flex-col shrink-0 studio-sidebar">
+            <div class="p-3 border-b border-studio-border flex justify-between items-center bg-slate-900/40">
+                <span class="text-xs font-semibold text-slate-400 uppercase tracking-wider flex items-center gap-1.5">
+                    <i data-lucide="layers" class="w-4 h-4 text-blue-400"></i> Nguồn Video & Audio
+                </span>
+            </div>
+
+            <div class="p-4 space-y-4 flex-1 overflow-y-auto">
+                <!-- Video Inputs -->
+                <div class="space-y-2">
+                    <label class="text-xs text-slate-400 font-medium">Thiết bị Camera</label>
+                    <div class="flex gap-2">
+                        <select id="cameraSelect" onchange="if(isCamOn) switchCamera(false)" class="bg-slate-900 border border-studio-border rounded-lg text-xs p-2.5 min-w-0 flex-1 focus:outline-none focus:border-blue-500 text-slate-200">
+                            <option value="">Đang tải thiết bị...</option>
+                        </select>
+                    </div>
+                    <div class="grid grid-cols-2 gap-2">
+                        <button type="button" onclick="selectCameraFacing('user')" class="bg-slate-800 active:bg-slate-700 border border-slate-600 text-slate-100 text-xs font-semibold py-2.5 rounded-lg">◉ Camera trước</button>
+                        <button type="button" onclick="selectCameraFacing('environment')" class="bg-blue-600 active:bg-blue-700 text-white text-xs font-semibold py-2.5 rounded-lg">◉ Camera sau</button>
+                    </div>
+                    <div class="text-[10px] text-emerald-300">Khung ngang Full HD · 1920 × 1080 · Tỷ lệ 16:9</div>
+                </div>
+
+                <!-- CAMERA LIVE PREVIEW: placed directly above the camera controls -->
+                <section id="cameraPreviewPanel" class="rounded-xl border border-emerald-500/40 bg-slate-950 p-3 space-y-2" aria-label="Vùng xem trước camera">
+                    <div class="flex items-center justify-between gap-2">
+                        <span class="text-xs font-semibold text-slate-200">XEM TRƯỚC CAMERA</span>
+                        <span id="cameraPreviewBadge" class="text-[10px] rounded-full px-2 py-1 bg-slate-700 text-slate-300">ĐANG TẮT</span>
+                    </div>
+                    <div id="cameraPreviewFrame" class="relative mx-auto w-full max-w-full aspect-video overflow-hidden rounded-lg border border-slate-700 bg-black">
+                        <video id="webcamVideo" autoplay playsinline webkit-playsinline muted
+                            style="position:absolute;inset:0;width:100%;height:100%;object-fit:contain;opacity:0;background:#090d16;z-index:1;"
+                            aria-label="Hình ảnh xem trước camera"></video>
+                        <img id="nativePreviewImg" alt="Xem trước camera khi đang phát"
+                            style="position:absolute;inset:0;width:100%;height:100%;object-fit:contain;z-index:2;display:none;background:#090d16;">
+                        <canvas id="studioCanvas" style="position:absolute;inset:0;width:100%;height:100%;z-index:5;pointer-events:none;"></canvas>
+                        <div id="cameraPreviewPlaceholder" class="absolute inset-0 flex flex-col items-center justify-center gap-3 text-center text-slate-400 p-3">
+                            <i data-lucide="camera" class="w-10 h-10 text-emerald-400"></i>
+                            <span class="text-xs font-medium">Nhấn “Bật Cam” để xem hình ảnh tại đây</span>
+                        </div>
+                    </div>
+                    <p id="cameraPreviewStatus" class="text-[11px] leading-relaxed text-slate-400 text-center" aria-live="polite">Camera chưa bật. Vùng xem trước sẽ hiển thị ngay tại đây.</p>
+                </section>
+
+                <!-- Input Action Toggles -->
+                <div class="grid grid-cols-2 gap-2 pt-1">
+                    <button id="toggleCamBtn" onclick="toggleCamera()" class="flex items-center justify-center gap-2 bg-slate-800 hover:bg-slate-700 border border-studio-border p-3 rounded-xl text-xs font-medium transition">
+                        <i data-lucide="camera" class="w-4 h-4 text-emerald-400"></i>
+                        <span id="camBtnText">Bật Cam</span>
+                    </button>
+                    <button id="toggleMicBtn" onclick="toggleMic()" class="flex items-center justify-center gap-2 bg-slate-800 hover:bg-slate-700 border border-studio-border p-3 rounded-xl text-xs font-medium transition">
+                        <i data-lucide="mic" class="w-4 h-4 text-emerald-400"></i>
+                        <span id="micBtnText">Bật Mic</span>
+                    </button>
+                </div>
+
+                <!-- Audio Mixer Widget -->
+                <div class="border-t border-studio-border pt-4 mt-4 space-y-3">
+                    <div class="flex justify-between items-center">
+                        <span class="text-xs font-semibold text-slate-400 uppercase tracking-wider flex items-center gap-1.5">
+                            <i data-lucide="sliders" class="w-4 h-4 text-purple-400"></i> Audio Mixer
+                        </span>
+                    </div>
+
+                    <!-- Mic Volume -->
+                    <div class="bg-slate-900/60 p-3 rounded-xl border border-studio-border/50 space-y-2">
+                        <div class="flex justify-between text-xs">
+                            <span class="flex items-center gap-1 text-slate-300"><i data-lucide="mic" class="w-3.5 h-3.5"></i> Micro</span>
+                            <span id="micVolVal" class="text-slate-400">100%</span>
+                        </div>
+                        <input type="range" id="micVolume" min="0" max="100" value="100" oninput="updateAudioLevels()" class="w-full h-1.5 bg-slate-700 rounded-lg appearance-none cursor-pointer accent-blue-500">
+                        <div class="w-full bg-slate-800 h-1.5 rounded-full overflow-hidden flex gap-0.5">
+                            <div id="micMeter" class="bg-emerald-500 h-full w-0 transition-all duration-75"></div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Destination Settings Preview -->
+                <div class="border-t border-studio-border pt-4 mt-4 space-y-3">
+                    <span class="text-xs font-semibold text-slate-400 uppercase tracking-wider flex items-center gap-1.5">
+                        <i data-lucide="send" class="w-4 h-4 text-red-400"></i> Đích phát
+                    </span>
+                    <div class="bg-slate-900/60 p-3 rounded-xl border border-studio-border/50 space-y-2 text-xs">
+                        <div class="flex items-center justify-between">
+                            <span class="text-slate-400">Nền tảng:</span>
+                            <span id="destPlatformText" class="font-medium text-red-400">YouTube Live</span>
+                        </div>
+                        <div class="flex items-center justify-between">
+                            <span class="text-slate-400">Độ phân giải:</span>
+                            <span class="font-medium text-slate-200">1080p (Full HD)</span>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </aside>
+
+        <!-- CENTER: MAIN LIVE CANVAS PREVIEW -->
+        <main class="flex-1 bg-slate-950 p-4 flex flex-col items-center justify-center relative overflow-hidden">
+            <!-- Studio Viewport Wrapper -->
+            <div class="relative w-full max-w-5xl aspect-video bg-black rounded-2xl shadow-2xl overflow-hidden border border-studio-border flex items-center justify-center">
+                
+                <!-- Main Canvas Layer (Combines Camera + Overlays + Graphics) -->
+                <!-- Real video element is the visible preview; canvas is a transparent overlay layer. -->
+<!-- Overlay Watermark / Studio Badge -->
+                <div class="absolute top-4 left-4 bg-black/60 backdrop-blur-md px-3 py-1.5 rounded-lg border border-white/10 flex items-center gap-2 text-xs font-medium text-white shadow-lg pointer-events-none">
+                    <span class="w-2 h-2 rounded-full bg-red-500 animate-pulse"></span>
+                    <span>STUDIO PREVIEW (PROGRAM)</span>
+                </div>
+
+                <!-- Canvas Control Overlay Bar -->
+                <div class="absolute bottom-4 left-1/2 -translate-x-1/2 bg-slate-900/80 backdrop-blur-md border border-white/10 px-4 py-2 rounded-full flex items-center gap-4 text-xs shadow-2xl">
+                    <button onclick="setCanvasRatio('16:9')" class="hover:text-blue-400 text-slate-300 font-medium">16:9</button>
+                    <div class="h-3 w-px bg-slate-700"></div>
+                    <button onclick="setCanvasRatio('9:16')" class="hover:text-blue-400 text-slate-400">9:16 (Shorts/Reels)</button>
+                    <div class="h-3 w-px bg-slate-700"></div>
+                    <button onclick="clearCanvasOverlays()" class="text-red-400 hover:text-red-300 font-medium">Xóa Overlays</button>
+                </div>
+            </div>
+
+            <!-- Simulated Stream Notification/Alert Banner -->
+            <div id="liveAlert" role="status" aria-live="polite" class="hidden relative bg-emerald-700 text-white px-4 py-3 rounded-xl shadow-2xl border border-emerald-400 flex items-center gap-3">
+                <i data-lucide="info" class="w-5 h-5 shrink-0"></i>
+                <div id="liveAlertMessage" class="text-xs font-semibold min-w-0">Thông báo trạng thái</div>
+                <button type="button" aria-label="Đóng thông báo" onclick="document.getElementById('liveAlert').classList.add('hidden')" class="ml-2 shrink-0 rounded-lg px-2 py-1 bg-black/20">Đóng</button>
+            </div>
+        </main>
+
+        <!-- RIGHT SIDEBAR: OVERLAYS, GRAPHICS & DESTINATION -->
+        <aside class="w-80 bg-studio-panel border-l border-studio-border flex flex-col shrink-0">
+            <!-- Studio Tabs Navigation -->
+            <div class="flex border-b border-studio-border text-xs font-medium" aria-label="Thanh công cụ trượt ngang">
+                <button onclick="switchTab('overlays')" id="tab-overlays" class="tab-btn active flex-1 py-3 text-center transition flex items-center justify-center gap-1.5">
+                    <i data-lucide="layout" class="w-3.5 h-3.5"></i> Overlay
+                </button>
+                <button onclick="switchTab('scoreboard')" id="tab-scoreboard" class="tab-btn flex-1 py-3 text-center transition flex items-center justify-center gap-1.5 text-slate-400">
+                    <i data-lucide="trophy" class="w-3.5 h-3.5"></i> Tỉ số
+                </button>
+                <button onclick="switchTab('settings')" id="tab-settings" class="tab-btn flex-1 py-3 text-center transition flex items-center justify-center gap-1.5 text-slate-400">
+                    <i data-lucide="settings" class="w-3.5 h-3.5"></i> Đích
+                </button>
+            </div>
+
+            <!-- TAB CONTENT CONTAINER -->
+            <div class="flex-1 overflow-y-auto p-4">
+                
+                <!-- 1. OVERLAY MANAGEMENT TAB -->
+                <div id="content-overlays" class="space-y-5">
+                    
+                    <!-- Banner / Lower-Third Section -->
+                    <div class="space-y-3">
+                        <label class="text-xs font-semibold text-slate-300 uppercase tracking-wider flex items-center gap-1.5">
+                            <i data-lucide="subtitles" class="w-4 h-4 text-blue-400"></i> Banner Chữ (Lower-Third)
+                        </label>
+                        <div class="space-y-2">
+                            <input type="text" id="overlayTitle" placeholder="Tiêu đề chính (vd: TRỰC TIẾP SỰ KIỆN)" class="w-full bg-slate-900 border border-studio-border rounded-lg text-xs p-2.5 focus:outline-none focus:border-blue-500 text-slate-200" value="LIVESTREAM TRỰC TIẾP">
+                            <input type="text" id="overlaySubtitle" placeholder="Phụ đề (vd: Hãy để lại bình luận)" class="w-full bg-slate-900 border border-studio-border rounded-lg text-xs p-2.5 focus:outline-none focus:border-blue-500 text-slate-200" value="Bấm Đăng ký kênh để theo dõi ngay!">
+                        </div>
+                        <div class="flex items-center gap-2">
+                            <input type="color" id="bannerBgColor" value="#2563eb" class="w-8 h-8 rounded border-none bg-transparent cursor-pointer">
+                            <span class="text-xs text-slate-400">Màu nền banner</span>
+                            <button onclick="toggleBanner()" id="toggleBannerBtn" class="ml-auto bg-blue-600 hover:bg-blue-700 text-white text-xs px-3 py-1.5 rounded-lg transition font-medium">Hiện Banner</button>
+                        </div>
+                    </div>
+
+                    <!-- Logo Overlay Section -->
+                    <div class="border-t border-studio-border pt-4 space-y-3">
+                        <label class="text-xs font-semibold text-slate-300 uppercase tracking-wider flex items-center gap-1.5">
+                            <i data-lucide="image" class="w-4 h-4 text-emerald-400"></i> Logo / Hình ảnh
+                        </label>
+                        <div class="space-y-2">
+                            <input type="file" id="logoUpload" accept="image/*" class="hidden" onchange="handleLogoUpload(event)">
+                            <button onclick="document.getElementById('logoUpload').click()" class="w-full bg-slate-800 hover:bg-slate-700 border border-dashed border-slate-600 p-3 rounded-xl text-xs text-slate-300 flex items-center justify-center gap-2 transition">
+                                <i data-lucide="upload" class="w-4 h-4"></i> Chọn ảnh từ thư viện
+                            </button>
+                            <div class="flex items-center justify-between gap-2">
+                                <span id="logoFileName" class="text-[10px] text-slate-400 truncate">Chưa chọn ảnh logo.</span>
+                                <button type="button" onclick="removeLogo()" class="shrink-0 text-[10px] text-red-300 hover:text-red-200">Xóa logo</button>
+                            </div>
+                        </div>
+                        <div class="flex items-center justify-between text-xs text-slate-400">
+                            <span>Vị trí Logo:</span>
+                            <select id="logoPosition" onchange="renderStudioCanvas()" class="bg-slate-900 border border-studio-border rounded p-1 text-xs text-slate-200">
+                                <option value="top-right">Góc Trên Phải</option>
+                                <option value="top-left">Góc Trên Trái</option>
+                                <option value="bottom-right">Góc Dưới Phải</option>
+                            </select>
+                        </div>
+                    </div>
+
+                    <!-- Ticker Text (Chữ Chạy) -->
+                    <div class="border-t border-studio-border pt-4 space-y-3">
+                        <label class="text-xs font-semibold text-slate-300 uppercase tracking-wider flex items-center gap-1.5">
+                            <i data-lucide="type" class="w-4 h-4 text-amber-400"></i> Dòng Chữ Chạy (Ticker)
+                        </label>
+                        <input type="text" id="tickerText" placeholder="Nhập chữ chạy ngang..." class="w-full bg-slate-900 border border-studio-border rounded-lg text-xs p-2.5 focus:outline-none focus:border-blue-500 text-slate-200" value="🔥 Chào mừng bạn đến với buổi Livestream! Đừng quên Like & Share nhé! 🔥">
+                        <button onclick="toggleTicker()" id="toggleTickerBtn" class="w-full bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs py-2 rounded-lg transition font-medium border border-studio-border">Bật Chữ Chạy</button>
+                    </div>
+                </div>
+
+                <!-- 2. SCOREBOARD GRAPHICS TAB -->
+                <div id="content-scoreboard" class="space-y-4 hidden">
+                    <div class="flex justify-between items-center">
+                        <label class="text-xs font-semibold text-slate-300 uppercase tracking-wider flex items-center gap-1.5">
+                            <i data-lucide="trophy" class="w-4 h-4 text-amber-400"></i> Bảng Tỉ Số Thể Thao
+                        </label>
+                        <button onclick="toggleScoreboard()" id="toggleScoreboardBtn" class="bg-amber-600 hover:bg-amber-700 text-white text-xs px-3 py-1 rounded-lg transition font-medium">Hiện Bảng Điểm</button>
+                    </div>
+
+                    <!-- Team A Controls -->
+                    <div class="bg-slate-900/60 p-3 rounded-xl border border-studio-border space-y-2">
+                        <span class="text-xs text-blue-400 font-semibold">ĐỘI A (HOME)</span>
+                        <input type="text" id="teamAName" value="ĐỘI ĐỎ" class="w-full bg-slate-900 border border-studio-border rounded text-xs p-2 text-slate-200" oninput="renderStudioCanvas()">
+                        <div class="flex items-center justify-between pt-1">
+                            <span class="text-xs text-slate-400">Điểm số:</span>
+                            <div class="flex items-center gap-2">
+                                <button onclick="changeScore('A', -1)" class="w-7 h-7 bg-slate-800 rounded font-bold text-sm">-</button>
+                                <span id="scoreAVal" class="w-8 text-center font-bold text-lg text-white">0</span>
+                                <button onclick="changeScore('A', 1)" class="w-7 h-7 bg-slate-800 rounded font-bold text-sm">+</button>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Team B Controls -->
+                    <div class="bg-slate-900/60 p-3 rounded-xl border border-studio-border space-y-2">
+                        <span class="text-xs text-red-400 font-semibold">ĐỘI B (AWAY)</span>
+                        <input type="text" id="teamBName" value="ĐỘI XANH" class="w-full bg-slate-900 border border-studio-border rounded text-xs p-2 text-slate-200" oninput="renderStudioCanvas()">
+                        <div class="flex items-center justify-between pt-1">
+                            <span class="text-xs text-slate-400">Điểm số:</span>
+                            <div class="flex items-center gap-2">
+                                <button onclick="changeScore('B', -1)" class="w-7 h-7 bg-slate-800 rounded font-bold text-sm">-</button>
+                                <span id="scoreBVal" class="w-8 text-center font-bold text-lg text-white">0</span>
+                                <button onclick="changeScore('B', 1)" class="w-7 h-7 bg-slate-800 rounded font-bold text-sm">+</button>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- 3. DIRECT RTMP SETTINGS -->
+                <div id="content-settings" class="space-y-4 hidden">
+                    <label class="text-xs font-semibold text-slate-300 uppercase tracking-wider flex items-center gap-1.5">
+                        <i data-lucide="radio" class="w-4 h-4 text-red-400"></i> Phát RTMP trực tiếp
+                    </label>
+                    <div class="rounded-xl border border-emerald-500/30 bg-emerald-950/20 p-3 text-[11px] leading-relaxed text-emerald-100">
+                        Nhập địa chỉ RTMP/RTMPS và Stream Key do YouTube, Facebook hoặc máy chủ RTMP cung cấp. Ứng dụng sẽ gửi luồng thẳng đến máy chủ đích, không qua máy chủ trung gian.
+                    </div>
+                    <div class="space-y-2 text-xs">
+                        <label class="text-slate-400 block" for="destinationSelect">Nền tảng đích</label>
+                        <select id="destinationSelect" onchange="updateDestinationLabel()" class="w-full bg-slate-900 border border-studio-border rounded-lg p-2.5 text-slate-200">
+                            <option value="youtube">YouTube Live</option>
+                            <option value="facebook">Facebook Live</option>
+                            <option value="custom">RTMP tùy chỉnh</option>
+                        </select>
+                        <label class="text-slate-400 block" for="rtmpUrl">RTMP Server URL</label>
+                        <input id="rtmpUrl" type="url" inputmode="url" autocomplete="url" placeholder="rtmps://a.rtmp.youtube.com/live2" class="w-full bg-slate-900 border border-studio-border rounded-lg p-2.5 text-slate-200 font-mono text-[11px]">
+                        <label class="text-slate-400 block" for="rtmpKey">Stream Key</label>
+                        <input id="rtmpKey" type="password" autocomplete="off" placeholder="Dán khóa phát trực tiếp" class="w-full bg-slate-900 border border-studio-border rounded-lg p-2.5 text-slate-200">
+                        <label class="text-slate-400 block" for="videoCodec">Bộ mã hóa video</label>
+                        <select id="videoCodec" class="w-full bg-slate-900 border border-studio-border rounded-lg p-2.5 text-slate-200">
+                            <option value="h264" selected>H.264 / AVC · tương thích rộng</option>
+                            <option value="hevc">H.265 / HEVC · cần máy chủ hỗ trợ Enhanced RTMP</option>
+                        </select>
+                        <p class="text-[10px] text-slate-400">H.264 được khuyên dùng cho YouTube/Facebook. Chỉ chọn H.265 khi máy chủ nhận hỗ trợ HEVC qua Enhanced RTMP.</p>
+                        <label class="text-slate-400 block" for="streamQuality">Chất lượng phát</label>
+                        <select id="streamQuality" onchange="applyStreamQuality()" class="w-full bg-slate-900 border border-studio-border rounded-lg p-2.5 text-slate-200">
+                            <option value="4500" selected>1080p · 30 FPS · 4.5 Mbps</option>
+                            <option value="2500">720p · 30 FPS · 2.5 Mbps</option>
+                        </select>
+                    </div>
+                    <div class="rounded-xl border border-amber-500/30 bg-amber-950/20 p-3 text-[11px] leading-relaxed text-amber-100">
+                        Lưu ý kỹ thuật: trình duyệt/PWA không thể tự phát RTMP. Phát RTMP trực tiếp cần module native Android/iOS dùng bộ mã hóa H.264/AAC và RTMP publisher. Bản native đã tích hợp pipeline RTMP. Bạn phải chạy ứng dụng đã build bằng Capacitor trên Android/iPhone; mở riêng trang web hoặc PWA không thể phát RTMP. Không nhập Stream Key trên thiết bị công cộng.
+                    </div>
+                    <button type="button" onclick="testRtmpSettings()" class="w-full bg-slate-800 border border-slate-600 rounded-lg py-2.5 text-xs font-semibold text-slate-100">Kiểm tra cấu hình RTMP</button>
+                </div>
+
+            </div>
+        </aside>
+    </div>
+
+    <!-- JAVASCRIPT LOGIC -->
+    <script>
+      // Live Studio interface. Direct RTMP publishing is delegated to a native Android/iOS plugin.
+      let isCamOn=false, isMicOn=false, isLive=false, isConnecting=false, previewWasOn=false, micLevelTimer=null;
+      let showBanner=false, showTicker=false, showScoreboard=false;
+      let webcamStream=null, micStream=null, audioContext=null;
+      let micSource=null, micGain=null, micAnalyser=null, micMeterFrame=0, outputAudio=null;
+      let logoImage=null, tickerX=0, scoreA=0, scoreB=0, streamStartTime=null, timerInterval=null;
+      let rtmpPublisher=null;
+      const programCanvas=document.createElement('canvas');
+      const programCtx=programCanvas.getContext('2d',{alpha:false,desynchronized:true});
+      const canvas=document.getElementById('studioCanvas');
+      const ctx=canvas.getContext('2d',{alpha:true,desynchronized:true});
+      const desktopCanvas=document.getElementById('studioCanvasDesktop') || document.createElement('canvas');
+      const desktopCtx=desktopCanvas.getContext('2d',{alpha:true,desynchronized:true});
+      const webcamVideo=document.getElementById('webcamVideo');
+      const nativePreviewImg=document.getElementById('nativePreviewImg');
+      let nativePreviewRotation=0, nativePreviewVisible=false;
+
+      // Called from the native publisher while it owns the camera (6-8 fps JPEG frames).
+      window.__onNativePreviewFrame=function(base64,rotation,mirrored){
+        if(!nativePreviewImg||!base64)return;
+        nativePreviewRotation=rotation||0;
+        const frame=document.getElementById('cameraPreviewFrame');
+        const fw=(frame&&frame.clientWidth)||360;
+        const fh=(frame&&frame.clientHeight)||202;
+        const rot=((nativePreviewRotation%360)+360)%360;
+        const swap=(rot===90||rot===270);
+        nativePreviewImg.style.width=(swap?fh:fw)+'px';
+        nativePreviewImg.style.height=(swap?fw:fh)+'px';
+        nativePreviewImg.style.left=(swap?((fw-fh)/2):0)+'px';
+        nativePreviewImg.style.top=(swap?((fh-fw)/2):0)+'px';
+        nativePreviewImg.style.transform='rotate('+rot+'deg) scaleX('+(mirrored?-1:1)+')';
+        nativePreviewImg.src='data:image/jpeg;base64,'+base64;
+        if(!nativePreviewVisible){nativePreviewVisible=true;nativePreviewImg.style.display='block';}
+        const badge=document.getElementById('cameraPreviewBadge');
+        if(badge){badge.textContent='ĐANG PHÁT';badge.className='text-[10px] rounded-full px-2 py-1 bg-red-600 text-white animate-pulse';}
+        const status=document.getElementById('cameraPreviewStatus');
+        if(status) status.textContent='Hình ảnh trực tiếp từ camera đang phát lên máy chủ.';
+        const placeholder=document.getElementById('cameraPreviewPlaceholder');
+        if(placeholder) placeholder.classList.add('hidden');
+      };
+      function showNativePreview(show){
+        nativePreviewVisible=!!show;
+        if(nativePreviewImg){nativePreviewImg.style.display=show?'block':'none';if(!show)nativePreviewImg.removeAttribute('src');}
+        if(webcamVideo) webcamVideo.style.opacity=show?'0':'1';
+      }
+      let lastDraw=0, tickerWidth=0;
+
+      window.addEventListener('load', async()=>{
+        if(window.lucide) lucide.createIcons();
+        updateDestinationLabel();
+        setCanvasRatio('16:9'); resizeCanvas(); tickerX=canvas.width;
+        updateCameraPreviewState(false,'Camera chưa bật. Vùng xem trước sẽ hiển thị ngay tại đây.');
+        await enumerateCameras();
+        requestAnimationFrame(drawCanvasLoop);
+        updateAudioLevels();
+        const secure=window.isSecureContext || location.hostname==='localhost';
+        if(!secure) setStatus('Cần HTTPS để truy cập camera và micro.');
+        if('serviceWorker' in navigator && (location.protocol==='https:' || location.hostname==='localhost')) {
+          navigator.serviceWorker.register('./sw.js').catch(err=>console.warn('Service worker:',err));
+        }
+      });
+      window.addEventListener('resize',resizeCanvas);
+      document.addEventListener('visibilitychange',()=>{
+        if(document.hidden) { if(audioContext && audioContext.state==='running') audioContext.suspend().catch(()=>{}); }
+        else if(audioContext && isMicOn && audioContext.state==='suspended') audioContext.resume().catch(()=>{});
+      });
+      function setStatus(message){ const el=document.getElementById('liveAlert'); const label=document.getElementById('liveAlertMessage'); const previewStatus=document.getElementById('cameraPreviewStatus'); if(el&&label){label.textContent=message;el.classList.remove('hidden');} if(previewStatus) previewStatus.textContent=message; console.info(message); }
+      let canvasRatio='16:9';
+      window.preferredCameraFacing='user';
+      function setCanvasRatio(ratio){
+        canvasRatio=ratio==='16:9'?'16:9':'9:16';
+        const frame=canvas.parentElement;
+        if(frame){
+          frame.style.aspectRatio=canvasRatio==='9:16'?'9 / 16':'16 / 9';
+          // On phones, size the frame from its selected ratio so landscape mode
+          // uses the available screen width instead of retaining portrait width.
+          if(window.matchMedia('(max-width: 767px)').matches){
+            frame.style.width='100%';
+            frame.style.maxWidth='100%';
+            frame.style.minHeight='0';
+            frame.style.maxHeight='none';
+          }else{
+            frame.style.width='';
+            frame.style.maxWidth='';
+            frame.style.minHeight='';
+            frame.style.maxHeight='';
+          }
+        }
+        resizeCanvas(); tickerX=canvas.width;
+      }
+      function resizeCanvas(){
+        const portrait=canvasRatio==='9:16';
+        // The overlay canvas remains Full HD for crisp graphics. The actual
+        // outgoing program canvas follows the selected stream resolution.
+        const w=portrait?1080:1920, h=portrait?1920:1080;
+        if(canvas.width!==w || canvas.height!==h){canvas.width=w;canvas.height=h;}
+        const quality=document.getElementById('streamQuality')?.value||'4500';
+        const outW=quality==='2500'?(portrait?720:1280):(portrait?1080:1920);
+        const outH=quality==='2500'?(portrait?1280:720):(portrait?1920:1080);
+        if(programCanvas.width!==outW || programCanvas.height!==outH){programCanvas.width=outW;programCanvas.height=outH;}
+        if(desktopCanvas.width!==w || desktopCanvas.height!==h){desktopCanvas.width=w;desktopCanvas.height=h;}
+      }
+      function applyStreamQuality(){
+        if(isLive){setStatus('Hãy kết thúc livestream trước khi đổi chất lượng.');return;}
+        resizeCanvas();
+        const q=document.getElementById('streamQuality')?.value||'4500';
+        setStatus(q==='2500'?'Đã chọn đầu ra 720p · 30 FPS · 2.5 Mbps.':'Đã chọn đầu ra 1080p · 30 FPS · 4.5 Mbps.');
+      }
+      async function enumerateCameras(){
+        const select=document.getElementById('cameraSelect');
+        if(!navigator.mediaDevices?.enumerateDevices){select.innerHTML='<option value="">Trình duyệt không hỗ trợ camera</option>';return;}
+        try{
+          const devices=await navigator.mediaDevices.enumerateDevices();
+          const current=select.value;
+          select.replaceChildren();
+          const cameras=devices.filter(d=>d.kind==='videoinput');
+          if(!cameras.length){const o=document.createElement('option');o.textContent='Bật camera để nhận diện thiết bị';select.append(o);return;}
+          cameras.forEach((d,i)=>{const o=document.createElement('option');o.value=d.deviceId;o.textContent=d.label||`Camera ${i+1}`;select.append(o);});
+          if(current) select.value=current;
+        }catch(err){setStatus('Không đọc được danh sách camera: '+err.message);}
+      }
+      function updateCameraPreviewState(active, message){
+        const placeholder=document.getElementById('cameraPreviewPlaceholder');
+        const badge=document.getElementById('cameraPreviewBadge');
+        const status=document.getElementById('cameraPreviewStatus');
+        if(placeholder) placeholder.classList.toggle('hidden',!!active);
+        if(badge){badge.textContent=active?'ĐANG XEM':'ĐANG TẮT';badge.className=active?'text-[10px] rounded-full px-2 py-1 bg-emerald-600 text-white':'text-[10px] rounded-full px-2 py-1 bg-slate-700 text-slate-300';}
+        if(status && message) status.textContent=message;
+      }
+      function setCameraButtonState(active){
+        const btn=document.getElementById('toggleCamBtn'),txt=document.getElementById('camBtnText');
+        isCamOn=!!active;
+        btn.classList.toggle('bg-emerald-600',isCamOn);btn.classList.toggle('text-white',isCamOn);
+        txt.textContent=isCamOn?'Tắt Cam':'Bật Cam';
+      }
+      async function openCamera(constraints){
+        const stream=await navigator.mediaDevices.getUserMedia({video:constraints,audio:false});
+        const videoTrack=stream.getVideoTracks()[0];
+        if(!videoTrack) { stream.getTracks().forEach(t=>t.stop()); throw new Error('Không nhận được luồng video camera.'); }
+        webcamStream=stream;webcamVideo.srcObject=stream;webcamVideo.style.display='block';webcamVideo.style.opacity='1';
+        if(webcamVideo.readyState<1){await new Promise((resolve,reject)=>{const timeout=setTimeout(()=>reject(new Error('Camera mở nhưng không gửi khung hình.')),8000);webcamVideo.addEventListener('loadedmetadata',()=>{clearTimeout(timeout);resolve();},{once:true});webcamVideo.addEventListener('error',()=>{clearTimeout(timeout);reject(new Error('Không đọc được video camera.'));},{once:true});});}
+        await webcamVideo.play();
+        await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+        if(!webcamVideo.videoWidth||!webcamVideo.videoHeight)throw new Error('Camera chưa cung cấp hình ảnh.');
+        setCameraButtonState(true);
+        const settings=videoTrack.getSettings?videoTrack.getSettings():{};
+        window.activeCameraFacing=settings.facingMode||window.preferredCameraFacing||'user';
+        if(settings.deviceId) document.getElementById('cameraSelect').value=settings.deviceId;
+        updateCameraPreviewState(true,`Đang xem camera · ${webcamVideo.videoWidth}×${webcamVideo.videoHeight}`);
+        await enumerateCameras();
+        if(settings.deviceId) document.getElementById('cameraSelect').value=settings.deviceId;
+        videoTrack.addEventListener('ended',()=>{if(isCamOn)stopCamera();},{once:true});
+      }
+      async function nativeSwitchCamera(){
+        const plugin=window.SucstudioliveRtmpPublisher||window.Capacitor?.Plugins?.RtmpPublisher;
+        if(!plugin?.switchCamera){setStatus('Bản này chưa hỗ trợ đổi camera khi đang phát.');return;}
+        try{const res=await plugin.switchCamera();setStatus(res?.message||'Đã đổi camera.');}
+        catch(err){setStatus('Không đổi được camera: '+(err?.message||err));}
+      }
+      function setMicUi(on){
+        isMicOn=!!on;
+        const btn=document.getElementById('toggleMicBtn'),txt=document.getElementById('micBtnText');
+        if(btn){btn.classList.toggle('bg-emerald-600',isMicOn);btn.classList.toggle('text-white',isMicOn);}
+        if(txt)txt.textContent=isMicOn?'Tắt Mic':'Bật Mic';
+        const meter=document.getElementById('micMeter');
+        if(!isMicOn&&meter)meter.style.width='0%';
+      }
+      async function toggleMicLive(){
+        const plugin=window.SucstudioliveRtmpPublisher||window.Capacitor?.Plugins?.RtmpPublisher;
+        if(!plugin?.setMicMuted){setStatus('Bản này chưa hỗ trợ bật/tắt micro khi đang phát.');return;}
+        const muteNow=isMicOn; // turning the mic off when it is currently on
+        try{
+          const res=await plugin.setMicMuted(muteNow);
+          const okState=(res&&typeof res.audioReady==='boolean')?res.audioReady:!muteNow;
+          setMicUi(okState);
+          setStatus(res?.message||(okState?'Micro đang gửi tiếng lên luồng phát.':'Đã tắt tiếng micro.'));
+        }catch(err){setStatus('Không đổi được micro: '+(err?.message||err));}
+      }
+      async function toggleCamera(){
+        if(isLive){await nativeSwitchCamera();return;}
+        if(isCamOn){stopCamera();return;}
+        if(!navigator.mediaDevices?.getUserMedia){setStatus('Safari cần quyền camera và kết nối HTTPS.');return;}
+        try{
+          const deviceId=document.getElementById('cameraSelect').value;
+          const common={width:{ideal:1920},height:{ideal:1080},aspectRatio:{ideal:16/9},frameRate:{ideal:30,max:30}};
+          try { await openCamera(deviceId?{...common,deviceId:{exact:deviceId}}:{...common,facingMode:{ideal:window.preferredCameraFacing||'user'}}); }
+          catch(firstError){ if(deviceId) await openCamera({...common,facingMode:{ideal:window.preferredCameraFacing||'user'}}); else throw firstError; }
+          setStatus('Camera đã bật. Dùng nút “Đổi Cam” để chuyển trước/sau.');
+        }catch(err){if(webcamStream){webcamStream.getTracks().forEach(t=>t.stop());webcamStream=null;}webcamVideo.srcObject=null;webcamVideo.style.opacity='0';setCameraButtonState(false);updateCameraPreviewState(false,cameraError(err));setStatus(cameraError(err));}
+      }
+      async function selectCameraFacing(facing){
+        if(isLive){
+          const target=(facing==='environment')?'environment':'user';
+          if(target===(window.activeCameraFacing||window.preferredCameraFacing||'user')){
+            setStatus('Đang dùng camera này rồi.');
+            return;
+          }
+          window.preferredCameraFacing=target;
+          window.activeCameraFacing=target;
+          await nativeSwitchCamera();
+          return;
+        }
+        const target=(facing==='environment')?'environment':'user';
+        window.preferredCameraFacing=target;
+        if(!isCamOn){setStatus(target==='environment'?'Đã chọn camera sau. Nhấn “Bật Cam” để mở.':'Đã chọn camera trước. Nhấn “Bật Cam” để mở.');return;}
+        const oldTrack=webcamStream?.getVideoTracks?.()[0];
+        const oldSettings=oldTrack?.getSettings?oldTrack.getSettings():{};
+        const oldDeviceId=oldSettings.deviceId||'';
+        if(webcamStream){webcamStream.getTracks().forEach(t=>t.stop());webcamStream=null;}
+        webcamVideo.pause();webcamVideo.srcObject=null;webcamVideo.style.opacity='0';
+        setCameraButtonState(false);updateCameraPreviewState(false,target==='environment'?'Đang mở camera sau…':'Đang mở camera trước…');
+        const common={width:{ideal:1920},height:{ideal:1080},aspectRatio:{ideal:16/9},frameRate:{ideal:30,max:30}};
+        let lastError=null;
+        // Try the explicit facingMode first. Safari on iPhone may expose several
+        // rear lenses with device IDs, so facingMode is more reliable than cycling IDs.
+        for(const mode of [{exact:target},{ideal:target}]){
+          try{await openCamera({...common,facingMode:mode});setStatus(target==='environment'?'Đã bật camera sau.':'Đã bật camera trước.');return;}
+          catch(err){lastError=err;if(webcamStream){webcamStream.getTracks().forEach(t=>t.stop());webcamStream=null;}webcamVideo.srcObject=null;}
+        }
+        // Fallback: match device labels after permission has revealed camera names.
+        try{
+          await enumerateCameras();
+          const options=Array.from(document.getElementById('cameraSelect').options);
+          const pattern=target==='environment'?/(back|rear|environment|sau|wide|ultra)/i:/(front|user|facetime|trước)/i;
+          const match=options.find(o=>pattern.test(o.textContent||'')&&o.value&&o.value!==oldDeviceId);
+          if(match){await openCamera({...common,deviceId:{exact:match.value}});setStatus(target==='environment'?'Đã bật camera sau theo thiết bị.':'Đã bật camera trước theo thiết bị.');return;}
+        }catch(err){lastError=err;if(webcamStream){webcamStream.getTracks().forEach(t=>t.stop());webcamStream=null;}webcamVideo.srcObject=null;}
+        // Restore the previous camera if this device/browser does not expose the requested lens.
+        if(oldDeviceId){
+          try{await openCamera({...common,deviceId:{exact:oldDeviceId}});window.preferredCameraFacing=oldSettings.facingMode||window.activeCameraFacing||'user';setStatus('Thiết bị không mở được camera '+(target==='environment'?'sau':'trước')+'. Đã khôi phục camera trước đó.');return;}
+          catch(restoreError){lastError=restoreError;}
+        }
+        setCameraButtonState(false);updateCameraPreviewState(false,'Không mở được camera được chọn.');
+        setStatus('Không mở được camera '+(target==='environment'?'sau':'trước')+': '+(lastError?.message||'Safari không cung cấp camera này.'));
+      }
+      async function switchCamera(cycle=true){
+        if(isLive){await nativeSwitchCamera();return;}
+        const select=document.getElementById('cameraSelect');
+        if(!isCamOn){
+          if(cycle && select.options.length>1) select.selectedIndex=(select.selectedIndex+1)%select.options.length;
+          setStatus('Đã chọn camera. Nhấn “Bật Cam” để mở.');return;
+        }
+        const track=webcamStream?.getVideoTracks?.()[0];
+        const currentSettings=track?.getSettings?track.getSettings():{};
+        const currentFacing=currentSettings.facingMode||window.activeCameraFacing||'user';
+        const targetFacing=currentFacing==='environment'?'user':'environment';
+        let targetId='';
+        if(cycle && select.options.length>1){
+          const currentId=currentSettings.deviceId||select.value;
+          const ids=Array.from(select.options).map(o=>o.value).filter(Boolean);
+          const index=ids.indexOf(currentId);targetId=ids[(index+1+ids.length)%ids.length]||'';
+          if(targetId) select.value=targetId;
+        } else if(!cycle) targetId=select.value;
+        // iOS Safari often requires releasing the current camera before opening the other lens.
+        if(webcamStream){webcamStream.getTracks().forEach(t=>t.stop());webcamStream=null;}
+        webcamVideo.pause();webcamVideo.srcObject=null;webcamVideo.style.opacity='0';
+        setCameraButtonState(false);updateCameraPreviewState(false,'Đang chuyển camera…');
+        const common={width:{ideal:1920},height:{ideal:1080},aspectRatio:{ideal:16/9},frameRate:{ideal:30,max:30}};
+        try{
+          if(targetId){
+            try{await openCamera({...common,deviceId:{exact:targetId}});}
+            catch(deviceError){await openCamera({...common,facingMode:{ideal:targetFacing}});}
+          } else {
+            try{await openCamera({...common,facingMode:{ideal:targetFacing}});}
+            catch(facingError){await enumerateCameras();const ids=Array.from(select.options).map(o=>o.value).filter(Boolean);if(ids.length>1){const idx=ids.indexOf(currentSettings.deviceId||'');await openCamera({...common,deviceId:{exact:ids[(idx+1+ids.length)%ids.length]}});}else throw facingError;}
+          }
+          setStatus(targetFacing==='environment'?'Đã chuyển sang camera sau.':'Đã chuyển sang camera trước.');
+        }catch(err){
+          if(webcamStream){webcamStream.getTracks().forEach(t=>t.stop());webcamStream=null;}
+          webcamVideo.srcObject=null;webcamVideo.style.opacity='0';setCameraButtonState(false);
+          updateCameraPreviewState(false,'Không chuyển được camera. Hãy nhấn Bật Cam để thử lại.');
+          setStatus('Không chuyển được camera: '+err.message);
+        }
+      }
+      function cameraError(err){
+        if(err.name==='NotAllowedError'||err.name==='SecurityError')return 'Chưa được cấp quyền camera. Hãy cho phép Camera trong cài đặt Safari.';
+        if(err.name==='AbortError')return 'Camera bị gián đoạn. Hãy đóng ứng dụng khác đang dùng camera rồi thử lại.';
+        if(err.name==='NotFoundError'||err.name==='OverconstrainedError')return 'Không tìm thấy camera phù hợp trên thiết bị.';
+        if(err.name==='NotReadableError')return 'Camera đang được ứng dụng khác sử dụng.';
+        return 'Không thể mở camera: '+err.message;
+      }
+      function stopCamera(){webcamVideo.pause();webcamVideo.style.opacity='0';if(webcamStream)webcamStream.getTracks().forEach(t=>t.stop());webcamStream=null;webcamVideo.srcObject=null;setCameraButtonState(false);updateCameraPreviewState(false,'Camera đã tắt. Nhấn “Bật Cam” để xem lại.');setStatus('Camera đã tắt.');}
+      async function toggleMic(){
+        if(isLive){await toggleMicLive();return;}
+        const btn=document.getElementById('toggleMicBtn'),txt=document.getElementById('micBtnText');
+        if(isMicOn){stopMic();return;}
+        if(!navigator.mediaDevices?.getUserMedia){setStatus('Trình duyệt không hỗ trợ micro.');return;}
+        try{
+          micStream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true,autoGainControl:true},video:false});
+          const AudioCtx=window.AudioContext||window.webkitAudioContext;
+          if(!AudioCtx) throw new Error('Thiết bị không hỗ trợ Web Audio.');
+          audioContext=new AudioCtx();await audioContext.resume();
+          micSource=audioContext.createMediaStreamSource(micStream);micGain=audioContext.createGain();
+          micAnalyser=audioContext.createAnalyser();micAnalyser.fftSize=128;
+          outputAudio=audioContext.createMediaStreamDestination();
+          micSource.connect(micGain);micGain.connect(micAnalyser);micGain.connect(outputAudio);
+          setMicUi(true);
+          updateAudioLevels();monitorMic();setStatus('Micro đang hoạt động.');
+        }catch(err){stopMic();setStatus('Không thể mở micro: '+err.message);}
+      }
+      function stopMic(){if(micMeterFrame)cancelAnimationFrame(micMeterFrame);micMeterFrame=0;if(micStream)micStream.getTracks().forEach(t=>t.stop());micStream=null;micSource=null;micGain=null;micAnalyser=null;outputAudio=null;if(audioContext){audioContext.close().catch(()=>{});audioContext=null;}setMicUi(false);}
+      function monitorMic(){if(!isMicOn||!micAnalyser)return;const data=new Uint8Array(micAnalyser.frequencyBinCount);micAnalyser.getByteTimeDomainData(data);let sum=0;for(const v of data){const n=(v-128)/128;sum+=n*n;}const rms=Math.sqrt(sum/data.length);document.getElementById('micMeter').style.width=Math.min(100,Math.round(rms*260))+'%';micMeterFrame=requestAnimationFrame(monitorMic);}
+      function updateAudioLevels(){const mic=Number(document.getElementById('micVolume')?.value??100);const label=document.getElementById('micVolVal');if(label)label.textContent=mic+'%';if(micGain&&audioContext)micGain.gain.setTargetAtTime(mic/100,audioContext.currentTime,.025);}
+      function clearLogoImage(){
+        if(logoImage&&logoImage.__objectUrl){try{URL.revokeObjectURL(logoImage.__objectUrl);}catch(e){}}
+        logoImage=null;
+        const name=document.getElementById('logoFileName');
+        if(name)name.textContent='Chưa chọn ảnh logo.';
+      }
+      function removeLogo(){clearLogoImage();syncNativeOverlay();setStatus('Đã xóa logo khỏi khung hình.');}
+      function handleLogoUpload(e){
+        const file=e.target.files&&e.target.files[0];
+        if(!file)return;
+        if(!file.type||!file.type.startsWith('image/')){setStatus('Vui lòng chọn tệp ảnh (PNG/JPG).');e.target.value='';return;}
+        if(file.size>5*1024*1024){setStatus('Logo tối đa 5 MB.');e.target.value='';return;}
+        const url=URL.createObjectURL(file);
+        const img=new Image();
+        img.onload=()=>{
+          clearLogoImage();
+          img.__objectUrl=url;
+          logoImage=img;
+          const name=document.getElementById('logoFileName');
+          if(name)name.textContent=file.name+' · '+img.naturalWidth+'×'+img.naturalHeight;
+          syncNativeOverlay();
+          setStatus('Đã tải logo lên studio. Logo sẽ được ghép vào video phát đi.');
+          e.target.value='';
+        };
+        img.onerror=()=>{
+          try{URL.revokeObjectURL(url);}catch(err){}
+          setStatus('Không đọc được ảnh logo. Hãy chọn ảnh PNG hoặc JPG khác.');
+          e.target.value='';
+        };
+        img.src=url;
+      }
+      function renderStudioCanvas(){ /* The compositor is continuously rendered at a capped frame rate. */ }
+      function toggleBanner(){showBanner=!showBanner;const b=document.getElementById('toggleBannerBtn');b.textContent=showBanner?'Ẩn Banner':'Hiện Banner';syncNativeOverlay();}
+      function toggleTicker(){showTicker=!showTicker;document.getElementById('toggleTickerBtn').textContent=showTicker?'Tắt Chữ Chạy':'Bật Chữ Chạy';syncNativeOverlay();}
+      function toggleScoreboard(){showScoreboard=!showScoreboard;document.getElementById('toggleScoreboardBtn').textContent=showScoreboard?'Ẩn Bảng Điểm':'Hiện Bảng Điểm';syncNativeOverlay();}
+      function changeScore(team,delta){if(team==='A'){scoreA=Math.max(0,scoreA+delta);document.getElementById('scoreAVal').textContent=scoreA;}else{scoreB=Math.max(0,scoreB+delta);document.getElementById('scoreBVal').textContent=scoreB;}syncNativeOverlay();}
+      function drawCanvasLoop(now){
+        requestAnimationFrame(drawCanvasLoop);
+        if(now-lastDraw<33)return; lastDraw=now;
+        ctx.clearRect(0,0,canvas.width,canvas.height);
+        if(showBanner){const title=document.getElementById('overlayTitle')?.value||'LIVESTREAM TRỰC TIẾP';const sub=document.getElementById('overlaySubtitle')?.value||'';const color=document.getElementById('bannerBgColor')?.value||'#2563eb';const x=80,y=canvas.height-220,w=800;ctx.fillStyle=color;ctx.fillRect(x,y,w,65);ctx.fillStyle='#fff';ctx.font='bold 30px Inter, sans-serif';ctx.textAlign='left';ctx.fillText(title.toUpperCase().slice(0,55),x+25,y+44);ctx.fillStyle='#0f172a';ctx.fillRect(x,y+65,w-100,45);ctx.fillStyle='#cbd5e1';ctx.font='500 22px Inter, sans-serif';ctx.fillText(sub.slice(0,85),x+25,y+95);}
+        if(showScoreboard){const a=(document.getElementById('teamAName')?.value||'ĐỘI A').toUpperCase().slice(0,14),b=(document.getElementById('teamBName')?.value||'ĐỘI B').toUpperCase().slice(0,14);const x=80,y=60;ctx.fillStyle='rgba(15,23,42,.92)';ctx.fillRect(x,y,520,60);ctx.fillStyle='#2563eb';ctx.fillRect(x,y,180,60);ctx.fillStyle='#fff';ctx.font='bold 20px Inter';ctx.textAlign='center';ctx.fillText(a,x+90,y+38);ctx.font='bold 32px Inter';ctx.fillText(scoreA,x+215,y+43);ctx.fillText('-',x+260,y+40);ctx.fillText(scoreB,x+305,y+43);ctx.fillStyle='#dc2626';ctx.fillRect(x+340,y,180,60);ctx.fillStyle='#fff';ctx.font='bold 20px Inter';ctx.fillText(b,x+430,y+38);}
+        if(showTicker){const text=document.getElementById('tickerText')?.value||'';const y=canvas.height-50;ctx.fillStyle='rgba(15,23,42,.95)';ctx.fillRect(0,y,canvas.width,50);ctx.fillStyle='#fbbf24';ctx.font='600 22px Inter';ctx.textAlign='left';ctx.fillText(text,tickerX,y+33);tickerWidth=ctx.measureText(text).width;tickerX-=2.5;if(tickerX < -tickerWidth)tickerX=canvas.width;}
+        if(logoImage){const pos=document.getElementById('logoPosition')?.value||'top-right';const w=140,h=logoImage.height/logoImage.width*w;let x=canvas.width-w-40,y=40;if(pos==='top-left')x=40;if(pos==='bottom-right')y=canvas.height-h-80;try{ctx.drawImage(logoImage,x,y,w,h);}catch(e){}}
+
+        // Final program frame: camera/screen background + transparent overlay layer.
+        programCtx.fillStyle='#000';programCtx.fillRect(0,0,programCanvas.width,programCanvas.height);
+        const source=(isCamOn && webcamVideo.readyState>=2)?webcamVideo:null;
+        if(source && source.videoWidth && source.videoHeight){
+          const scale=Math.min(programCanvas.width/source.videoWidth,programCanvas.height/source.videoHeight);
+          const dw=source.videoWidth*scale,dh=source.videoHeight*scale;
+          try{programCtx.drawImage(source,(programCanvas.width-dw)/2,(programCanvas.height-dh)/2,dw,dh);}catch(e){}
+        }
+        programCtx.drawImage(canvas,0,0,programCanvas.width,programCanvas.height);
+      }
+      function setLiveUi(state,message){
+        const btn=document.getElementById('goLiveBtn'),status=document.getElementById('liveStatusText'),indicator=document.getElementById('liveIndicator');
+        const qualitySelect=document.getElementById('streamQuality');if(qualitySelect)qualitySelect.disabled=(state==='live'||state==='connecting');
+        const destinationSelect=document.getElementById('destinationSelect');if(destinationSelect)destinationSelect.disabled=(state==='live'||state==='connecting');
+        if(state==='live'){btn.innerHTML='<i data-lucide="square" class="w-4 h-4"></i><span>KẾT THÚC PHÁT</span>';status.textContent='ĐANG PHÁT';indicator.className='w-2.5 h-2.5 rounded-full bg-red-500 animate-pulse';}
+        else if(state==='connecting'){btn.innerHTML='<i data-lucide="loader-circle" class="w-4 h-4 animate-spin"></i><span>ĐANG KẾT NỐI…</span>';status.textContent='ĐANG KẾT NỐI';indicator.className='w-2.5 h-2.5 rounded-full bg-amber-400 animate-pulse';}
+        else{btn.innerHTML='<i data-lucide="radio" class="w-4 h-4"></i><span>BẮT ĐẦU PHÁT</span>';status.textContent='SẴN SÀNG';indicator.className='w-2.5 h-2.5 rounded-full bg-slate-500';}
+        if(window.lucide)lucide.createIcons();if(message)setStatus(message);
+      }
+      function selectedDestination(){return document.getElementById('destinationSelect')?.value||'youtube';}
+      function destinationLabel(){return ({youtube:'YouTube Live',facebook:'Facebook Live',custom:'RTMP tùy chỉnh'})[selectedDestination()]||'YouTube Live';}
+      function updateDestinationLabel(){const node=document.getElementById('destPlatformText');if(node)node.textContent=destinationLabel();}
+      function testRtmpSettings(){
+        const raw=document.getElementById('rtmpUrl')?.value.trim()||'';
+        const key=document.getElementById('rtmpKey')?.value.trim()||'';
+        try{const u=new URL(raw);if(!['rtmp:','rtmps:'].includes(u.protocol))throw new Error('Địa chỉ phải bắt đầu bằng rtmp:// hoặc rtmps://');if(!key)throw new Error('Hãy nhập Stream Key.');setStatus('Cấu hình RTMP hợp lệ về định dạng. Chưa kiểm tra kết nối hoặc xác thực với máy chủ.');}
+        catch(e){setStatus('Cấu hình RTMP chưa hợp lệ: '+e.message);}
+      }
+      async function toggleStream(){if(isLive){await stopLiveStream();return;}await startLiveStream();}
+      async function configureNativeCodecOptions(){
+        const plugin=window.SucstudioliveRtmpPublisher||window.Capacitor?.Plugins?.RtmpPublisher;
+        const hevcOption=document.querySelector('#videoCodec option[value="hevc"]');
+        if(!hevcOption) return;
+        if(!plugin?.getCapabilities){hevcOption.disabled=true;hevcOption.textContent='H.265 / HEVC · chỉ dùng trên thiết bị native tương thích';return;}
+        try{
+          const caps=await plugin.getCapabilities();
+          if(!caps.hevc){hevcOption.disabled=true;hevcOption.textContent='H.265 / HEVC · chưa hỗ trợ trên nền tảng này';}
+        }catch(_){hevcOption.disabled=true;}
+      }
+      document.addEventListener('DOMContentLoaded', configureNativeCodecOptions);
+      function buildNativeOverlaySnapshot(){
+        return {
+          banner:{enabled:showBanner,title:document.getElementById('overlayTitle')?.value||'LIVESTREAM TRỰC TIẾP',subtitle:document.getElementById('overlaySubtitle')?.value||'',backgroundColor:document.getElementById('bannerBgColor')?.value||'#2563eb'},
+          ticker:{enabled:showTicker,text:document.getElementById('tickerText')?.value||''},
+          scoreboard:{enabled:showScoreboard,teamA:document.getElementById('teamAName')?.value||'ĐỘI A',teamB:document.getElementById('teamBName')?.value||'ĐỘI B',scoreA,scoreB},
+          logo:logoImage?{dataUrl:(()=>{const c=document.createElement('canvas');c.width=logoImage.naturalWidth||logoImage.width;c.height=logoImage.naturalHeight||logoImage.height;c.getContext('2d').drawImage(logoImage,0,0);return c.toDataURL('image/png');})(),position:document.getElementById('logoPosition')?.value||'top-right'}:null
+        };
+      }
+      function syncNativeOverlay(){
+        if(!isLive || !rtmpPublisher?.updateOverlay) return;
+        rtmpPublisher.updateOverlay(buildNativeOverlaySnapshot()).catch(error=>console.warn('Native overlay update:',error));
+      }
+      function startMicMeterPolling(audioReady){
+        if(micLevelTimer){clearInterval(micLevelTimer);micLevelTimer=null;}
+        if(!audioReady)return;
+        micLevelTimer=setInterval(async()=>{
+          if(!isLive){clearInterval(micLevelTimer);micLevelTimer=null;return;}
+          try{
+            const plugin=rtmpPublisher;
+            if(!plugin?.getMicLevel)return;
+            const level=await plugin.getMicLevel();
+            const meter=document.getElementById('micMeter');
+            if(meter&&isMicOn)meter.style.width=Math.max(2,Math.min(100,Math.round(level*260)))+'%';
+          }catch(_){}
+        },180);
+      }
+      async function reopenPreviewCamera(attempts=3){
+        if(isLive||isCamOn)return isCamOn;
+        for(let i=0;i<attempts;i++){
+          const common={width:{ideal:1920},height:{ideal:1080},aspectRatio:{ideal:16/9},frameRate:{ideal:30,max:30}};
+          const deviceId=document.getElementById('cameraSelect')?.value||'';
+          try{
+            if(deviceId){try{await openCamera({...common,deviceId:{exact:deviceId}});}catch(err){await openCamera({...common,facingMode:{ideal:window.activeCameraFacing||'user'}});}}
+            else await openCamera({...common,facingMode:{ideal:window.activeCameraFacing||'user'}});
+            setStatus('Đã mở lại xem trước camera.');
+            return true;
+          }catch(err){
+            console.warn('reopen preview attempt '+(i+1)+':',err&&err.message);
+            if(i<attempts-1){await new Promise(r=>setTimeout(r,800));continue;}
+            updateCameraPreviewState(false,'Nhấn “Bật Cam” để xem lại.');
+            setStatus('Không tự mở lại được camera: '+((err&&err.message)||err));
+            return false;
+          }
+        }
+        return false;
+      }
+      async function restorePreviewAfterStream(){
+        // Put the WebView preview back so the camera is never left black after a session.
+        const shouldRestore=previewWasOn;
+        previewWasOn=false;
+        if(!shouldRestore)return;
+        await new Promise(r=>setTimeout(r,1200));
+        if(isLive)return;
+        await reopenPreviewCamera();
+      }
+      async function startLiveStream(){
+        if(isLive||isConnecting)return;
+        let url=(document.getElementById('rtmpUrl')?.value||'').trim();
+        let key=(document.getElementById('rtmpKey')?.value||'').trim();
+        // Accept both "URL + Key" and one combined publish URL that already contains the key.
+        if(!url.replace(/\s/g,'') && /^rtmps?:\/\//i.test(key)){url=key;key='';}
+        try{
+          const parsed=new URL(url);
+          if(!['rtmp:','rtmps:'].includes(parsed.protocol))throw new Error('URL phải dùng giao thức RTMP hoặc RTMPS.');
+          const segments=parsed.pathname.split('/').filter(Boolean);
+          if(segments.length<1)throw new Error('Địa chỉ RTMP thiếu tên ứng dụng (ví dụ /live2 hoặc /rtmp).');
+          if(!key&&segments.length<2)throw new Error('Chưa nhập Stream Key.');
+        }catch(e){setStatus('Thông tin RTMP chưa hợp lệ: '+(e.message||e));switchTab('settings');return;}
+        const plugin=window.SucstudioliveRtmpPublisher||window.Capacitor?.Plugins?.RtmpPublisher;
+        if(!plugin?.start){setStatus('Chưa có module native RTMP Publisher. Bản web/PWA không thể phát RTMP trực tiếp.');return;}
+        previewWasOn=isCamOn;
+        const facing=window.activeCameraFacing||window.preferredCameraFacing||'user';
+        // The native pipeline needs exclusive access to camera + microphone.
+        try{stopCamera();}catch(_){}
+        try{stopMic();}catch(_){}
+        showNativePreview(false);
+        isConnecting=true;
+        setLiveUi('connecting','Đang kết nối máy chủ RTMP…');
+        try{
+          const quality=Number(document.getElementById('streamQuality')?.value||4500);
+          const portrait=canvasRatio==='9:16';
+          const overlay=buildNativeOverlaySnapshot();
+          const result=await plugin.start({
+            url,key,
+            video:{codec:'h264',width:quality===2500?(portrait?720:1280):(portrait?1080:1920),height:quality===2500?(portrait?1280:720):(portrait?1920:1080),fps:30,bitrate:quality*1000},
+            audio:{codec:'aac',bitrate:128000,sampleRate:44100,channels:2},
+            cameraFacing:facing,
+            overlay,
+            requireNativeCapture:true
+          });
+          rtmpPublisher=plugin;
+          isLive=true;isConnecting=false;
+          window.activeCameraFacing=facing;
+          setCameraButtonState(true);
+          const camTxt=document.getElementById('camBtnText');
+          if(camTxt)camTxt.textContent='Đổi Cam';
+          streamStartTime=Date.now();
+          if(timerInterval)clearInterval(timerInterval);
+          timerInterval=setInterval(updateTimer,1000);
+          if(plugin.addListener){
+            try{
+              await plugin.addListener('rtmpStatus',event=>{
+                if(!event)return;
+                if(event.state==='disconnected'){
+                  stopLiveStream(false).then(()=>{setLiveUi('idle',event.message||'Kết nối RTMP đã bị ngắt.');});
+                }else if(event.state==='camera'&&event.message){
+                  setStatus(event.message);
+                }
+              });
+            }catch(_){}
+          }
+          let audioReady=true;
+          try{if(typeof plugin.isAudioReady==='function')audioReady=!!(await plugin.isAudioReady());}catch(_){}
+          setMicUi(audioReady);
+          startMicMeterPolling(audioReady);
+          setLiveUi('live',result?.message||'Đang phát trực tiếp lên máy chủ RTMP.');
+          if(!audioReady)setStatus('Đang phát hình ảnh nhưng chưa có tiếng. Nhấn “Bật Mic” để thử lại micro.');
+        }catch(err){
+          rtmpPublisher=null;isLive=false;isConnecting=false;
+          showNativePreview(false);
+          setLiveUi('idle','Không thể bắt đầu phát: '+(err?.message||err));
+          await restorePreviewAfterStream();
+        }
+      }
+      async function stopLiveStream(update=true){
+        try{if(rtmpPublisher?.stop)await rtmpPublisher.stop();}catch(e){console.warn('RTMP stop:',e);}
+        rtmpPublisher=null;isLive=false;isConnecting=false;
+        if(micLevelTimer){clearInterval(micLevelTimer);micLevelTimer=null;}
+        if(timerInterval)clearInterval(timerInterval);
+        timerInterval=null;streamStartTime=null;
+        const timerText=document.getElementById('timerText');
+        if(timerText)timerText.textContent='00:00:00';
+        setMicUi(false);
+        showNativePreview(false);
+        // the native pipeline owned the camera during the session: mark the preview as closed
+        // so the WebView preview can be reopened below.
+        setCameraButtonState(false);
+        if(update)setLiveUi('idle','Đã kết thúc phiên phát RTMP.');
+        await restorePreviewAfterStream();
+      }
+
+      function updateTimer(){if(!streamStartTime)return;const elapsed=Math.floor((Date.now()-streamStartTime)/1000);const h=String(Math.floor(elapsed/3600)).padStart(2,'0'),m=String(Math.floor(elapsed%3600/60)).padStart(2,'0'),s=String(elapsed%60).padStart(2,'0');document.getElementById('timerText').textContent=`${h}:${m}:${s}`;}
+      function switchTab(tabId){const tabs=['overlays','scoreboard','settings'];tabs.forEach(t=>{document.getElementById(`content-${t}`)?.classList.add('hidden');document.getElementById(`tab-${t}`)?.classList.remove('active','text-blue-400');document.getElementById(`tab-${t}`)?.classList.add('text-slate-400');});document.getElementById(`content-${tabId}`)?.classList.remove('hidden');document.getElementById(`tab-${tabId}`)?.classList.add('active');}
+      function clearCanvasOverlays(){showBanner=false;showTicker=false;showScoreboard=false;logoImage=null;syncNativeOverlay();}
+      // getProgramStream is defined above and captures the final composed program canvas + mixed audio.
+      window.addEventListener('pagehide',()=>{if(rtmpPublisher?.stop)rtmpPublisher.stop().catch(()=>{});stopCamera();stopMic();if(timerInterval)clearInterval(timerInterval);});
+    </script>
+
+    <script>
+      // Local program recording. Uses the camera compositor and microphone.
+      let localRecorder=null, localRecordChunks=[], localRecordStartedAt=0, localRecordStream=null;
+      function recordingMimeType(){
+        const candidates=['video/mp4;codecs=avc1.42E01E,mp4a.40.2','video/mp4','video/webm;codecs=vp9,opus','video/webm;codecs=vp8,opus','video/webm'];
+        return candidates.find(t=>window.MediaRecorder && MediaRecorder.isTypeSupported(t)) || '';
+      }
+      async function toggleLocalRecording(){
+        const btn=document.getElementById('recordBtn');
+        if(localRecorder && localRecorder.state==='recording'){localRecorder.stop();btn.disabled=true;btn.textContent='ĐANG LƯU…';return;}
+        try{
+          if(!window.MediaRecorder)throw new Error('Thiết bị/trình duyệt chưa hỗ trợ MediaRecorder.');
+          if(!isCamOn)throw new Error('Hãy bật camera trước khi ghi.');
+          if(!isMicOn||!outputAudio)throw new Error('Hãy bật micro trước khi ghi để có cả âm thanh.');
+          localRecordStream=new MediaStream([...programCanvas.captureStream(30).getVideoTracks(),...outputAudio.stream.getAudioTracks()]);
+          const stream=localRecordStream;
+          const mimeType=recordingMimeType();
+          localRecordChunks=[];
+          localRecorder=new MediaRecorder(stream,mimeType?{mimeType}:undefined);
+          localRecorder.ondataavailable=e=>{if(e.data&&e.data.size)localRecordChunks.push(e.data);};
+          localRecorder.onerror=e=>{setStatus('Lỗi ghi hình: '+(e.error?.message||'Không xác định'));btn.disabled=false;btn.textContent='● REC';};
+          localRecorder.onstop=async()=>{
+            const type=localRecorder.mimeType||mimeType||'video/webm';
+            const blob=new Blob(localRecordChunks,{type});localRecordChunks=[];
+            localRecordStream?.getVideoTracks().forEach(t=>t.stop());localRecordStream=null;
+            const ext=type.includes('mp4')?'mp4':'webm';
+            const file=new File([blob],`live-studio-${new Date().toISOString().replace(/[:.]/g,'-')}.${ext}`,{type});
+            try{
+              if(navigator.canShare?.({files:[file]}) && navigator.share) await navigator.share({files:[file],title:'Live Studio recording'});
+              else {const url=URL.createObjectURL(blob);const a=document.createElement('a');a.href=url;a.download=file.name;a.click();setTimeout(()=>URL.revokeObjectURL(url),60000);}
+              setStatus('Đã hoàn tất bản ghi. Hãy chọn Lưu vào Tệp/Files trong bảng chia sẻ nếu thiết bị hiển thị tùy chọn này.');
+            }catch(err){if(err.name!=='AbortError')setStatus('Bản ghi đã tạo nhưng chưa chia sẻ được: '+err.message);}
+            btn.disabled=false;btn.textContent='● REC';localRecorder=null;
+          };
+          localRecorder.start(1000);localRecordStartedAt=Date.now();btn.textContent='■ DỪNG REC';btn.classList.remove('bg-slate-700');btn.classList.add('bg-red-700');
+          setStatus('Đang ghi chương trình đã ghép hình và âm thanh. Bản ghi được giữ trong bộ nhớ cho tới khi dừng; nên dừng định kỳ với phiên dài.');
+        }catch(err){setStatus('Không thể ghi: '+err.message);btn.disabled=false;btn.textContent='● REC';}
+      }
+    
+      // Keep native video overlays synchronized while the RTMP session is live.
+      document.addEventListener('input', async (event) => {
+        if (!isLive || !rtmpPublisher?.updateOverlay) return;
+        const ids=['overlayTitle','overlaySubtitle','bannerBgColor','tickerText','teamAName','teamBName'];
+        if (ids.includes(event.target?.id) || ['overlayTitle','overlaySubtitle','bannerBgColor','tickerText','teamAName','teamBName'].includes(event.target?.id)) {
+          try { await rtmpPublisher.updateOverlay(buildNativeOverlaySnapshot()); }
+          catch (error) { console.warn('Native overlay update:', error); }
+        }
+      });
+      document.addEventListener('change', async (event) => {
+        if (!isLive || !rtmpPublisher?.updateOverlay) return;
+        const ids=['logoPosition'];
+        if (ids.includes(event.target?.id) || event.target?.matches?.('[data-overlay-toggle]')) {
+          try { await rtmpPublisher.updateOverlay(buildNativeOverlaySnapshot()); }
+          catch (error) { console.warn('Native overlay update:', error); }
+        }
+      });
+</script>
+  <script src="./app-bridge.js"></script>
+</body>
+</html>
