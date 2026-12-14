@@ -1,0 +1,96 @@
+workflows:
+  ios-unsigned:
+    name: Live Studio - iOS build (unsigned IPA)
+    max_build_duration: 60
+    instance_type: mac_mini_m2
+    environment:
+      xcode: 16.4
+      node: v22.11.0
+      cocoapods: default
+    triggering:
+      events:
+        - push
+      branch_patterns:
+        - pattern: '*'
+          include: true
+    scripts:
+      - name: Install node dependencies
+        script: |
+          set -e
+          npm install --no-audit --no-fund
+
+      - name: Add iOS platform (Capacitor)
+        script: |
+          set -e
+          npx cap add ios
+
+      - name: Sync web assets and native plugin
+        script: |
+          set -e
+          npx cap sync ios
+          test -f ios/App/App/Info.plist
+          test -f ios/App/Podfile
+          grep -q "SucstudioliveRtmpPublisher" ios/App/Podfile
+
+      - name: iOS deployment target 15.0
+        script: |
+          set -e
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+          podfile = Path('ios/App/Podfile')
+          text = podfile.read_text()
+          text = re.sub(r"platform :ios, '[0-9.]+'", "platform :ios, '15.0'", text)
+          podfile.write_text(text)
+          proj = Path('ios/App/App.xcodeproj/project.pbxproj')
+          data = proj.read_text()
+          data = re.sub(r"IPHONEOS_DEPLOYMENT_TARGET = [0-9.]+;", "IPHONEOS_DEPLOYMENT_TARGET = 15.0;", data)
+          proj.write_text(data)
+          print('deployment target set')
+          PY
+
+      - name: Camera / microphone / photo usage descriptions
+        script: |
+          set -e
+          PLIST=ios/App/App/Info.plist
+          set_key() {
+            /usr/libexec/PlistBuddy -c "Set :$1 $2" "$PLIST" 2>/dev/null || \
+            /usr/libexec/PlistBuddy -c "Add :$1 string $2" "$PLIST"
+          }
+          set_key NSCameraUsageDescription "Live Studio cần quyền Camera để phát trực tiếp."
+          set_key NSMicrophoneUsageDescription "Live Studio cần quyền Micro để phát âm thanh trực tiếp."
+          set_key NSPhotoLibraryUsageDescription "Live Studio cần truy cập thư viện ảnh để chèn logo vào video."
+
+      - name: Install CocoaPods
+        script: |
+          set -e
+          cd ios/App
+          pod install --repo-update
+          test -d Pods/HaishinKit
+
+      - name: Build (unsigned)
+        script: |
+          set -e
+          xcodebuild -workspace ios/App/App.xcworkspace \
+            -scheme App \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build/ios \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            build
+
+      - name: Package unsigned IPA
+        script: |
+          set -e
+          APP=build/ios/Build/Products/Release-iphoneos/App.app
+          test -d "$APP"
+          rm -rf build/ipa && mkdir -p build/ipa/Payload
+          cp -R "$APP" build/ipa/Payload/
+          cd build/ipa && zip -qry ../LiveStudio-unsigned.ipa Payload
+          test -s build/LiveStudio-unsigned.ipa
+
+    artifacts:
+      - build/LiveStudio-unsigned.ipa
