@@ -1,0 +1,21 @@
+{
+  "name": "@sucstudiolive/rtmp-publisher",
+  "version": "1.1.0",
+  "description": "Capacitor iOS native RTMP publisher (AVFoundation + HaishinKit) for Live Studio",
+  "module": "dist/esm/index.js",
+  "types": "dist/esm/index.d.ts",
+  "files": [
+    "dist/",
+    "src/",
+    "ios/",
+    "SucstudioliveRtmpPublisher.podspec"
+  ],
+  "capacitor": {
+    "ios": {
+      "src": "ios"
+    }
+  },
+  "peerDependencies": {
+    "@capacitor/core": ">=6.0.0"
+  }
+}
